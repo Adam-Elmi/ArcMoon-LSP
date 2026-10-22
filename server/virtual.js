@@ -215,27 +215,15 @@ const staticCodes = (nodes, out = []) => {
 
 // ###################
 // runtime.js from the AST: exported values, top-level blocks, then live values
-// An event prop becomes element.onclick = (…), so the event is typed
+// An event prop becomes element.onclick = (…), so the event is typed. A live [for-each]'s
+// body sits inside a real loop over its list, so its names are typed from the list
 // ###################
 const runtimeFromAst = (doc, source, ast, file) => {
 	const blocks = ast.filter((node) => node.type === N.RUNTIME_LOGIC);
 	writeExported(doc, file, exportsOf(staticCodes(ast)), declaredIn(blocks.map((b) => b.code)));
-
-	const live = [];
-	const collect = (nodes) => {
-		for (const node of nodes) {
-			if (node.type === N.RUNTIME_LOGIC) live.push({ node });
-			for (const [key, value] of Object.entries(node.props ?? {})) {
-				if (value?.type === N.RUNTIME_LOGIC) live.push({ node: value, tag: node.id, key });
-			}
-			if (node.type === N.FOR_EACH && node.source?.type === N.RUNTIME_LOGIC) live.push({ node: node.source });
-			if (node.body) collect(node.body);
-		}
-	};
-	for (const node of ast) if (node.type !== N.RUNTIME_LOGIC) collect([node]);
-
 	for (const block of blocks) emitCode(doc, source, block, false);
-	for (const { node, tag, key } of live) {
+
+	const emitLive = (node, tag, key) => {
 		if (key && /^on[a-z]+$/i.test(key)) {
 			const element = /^[a-z][\w-]*$/.test(tag) ? tag : "div";
 			doc.write(`document.createElement(${JSON.stringify(element)}).${key.toLowerCase()} = (`);
@@ -244,7 +232,23 @@ const runtimeFromAst = (doc, source, ast, file) => {
 		} else {
 			emitCode(doc, source, node, true);
 		}
-	}
+	};
+	const live = (nodes) => {
+		for (const node of nodes) {
+			if (node.type === N.RUNTIME_LOGIC) emitLive(node);
+			for (const [key, value] of Object.entries(node.props ?? {})) {
+				if (value?.type === N.RUNTIME_LOGIC) emitLive(value, node.id, key);
+			}
+			if (node.type === N.FOR_EACH && node.source?.type === N.RUNTIME_LOGIC) {
+				doc.write(`for (const [i, ${node.as}] of Array.from((`);
+				doc.copy(offsetAt(source, node.source.codeStart), node.source.code);
+				doc.write("\n) ?? []).entries()) {\n");
+				live(node.body ?? []);
+				doc.write("}\n");
+			} else if (node.body) live(node.body);
+		}
+	};
+	for (const node of ast) if (node.type !== N.RUNTIME_LOGIC) live([node]);
 };
 
 // ###################

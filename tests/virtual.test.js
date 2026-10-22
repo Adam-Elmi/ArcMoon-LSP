@@ -121,3 +121,26 @@ describe("while the text doesn't parse", () => {
 		expect(runtime.text).toContain("( n() \n);");
 	});
 });
+
+describe("runtime.js: live [for-each] (ArcMoon 1.1)", () => {
+	const TEXT = [
+		'runtime ${ import { signal } from "arcmoon/reactive"; const todos = signal([{ id: 1, title: "a" }]); }$',
+		'[ul][for-each = runtime ${ todos() }$, as: "todo", key: "id"][li]runtime ${ todo.title }$[end][end][end]'
+	].join("\n");
+	const { runtime } = docsOf(TEXT);
+
+	it("puts its body inside a real loop over its list, so todo is typed from it", () => {
+		const loop = runtime.text.indexOf("for (const [i, todo] of Array.from(( todos() \n) ?? []).entries()) {");
+		expect(loop).toBeGreaterThan(-1);
+		expect(runtime.text.indexOf("( todo.title \n);")).toBeGreaterThan(loop);
+	});
+
+	it("maps the list and the row values both ways", () => {
+		for (const needle of ["todos() }", "todo.title"]) {
+			const source = find(TEXT, needle);
+			const virtual = runtime.toVirtual(source);
+			expect(textAt(runtime.text, virtual, needle.length - (needle.endsWith("}") ? 2 : 0))).toBe(needle.replace(/ }$/, ""));
+			expect(runtime.toSource(virtual)).toEqual(source);
+		}
+	});
+});

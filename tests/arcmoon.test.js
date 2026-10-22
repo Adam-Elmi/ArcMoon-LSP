@@ -107,6 +107,11 @@ describe("directives", () => {
 	it("suggests as: in [for-each]", async () => {
 		expect((await complete(`[for-each = \${ list }\$, |`)).map((i) => i.textEdit.newText)).toEqual(['as: "$1"']);
 	});
+
+	it("suggests key: too in a live [for-each]", async () => {
+		expect((await complete(`[for-each = runtime \${ list() }\$, |`)).map((i) => i.textEdit.newText)).toEqual(['as: "$1"', 'key: "$1"']);
+		expect((await complete(`[for-each = runtime \${ list() }\$, as: "x", |`)).map((i) => i.textEdit.newText)).toEqual(['key: "$1"']);
+	});
 });
 
 describe("import paths", () => {

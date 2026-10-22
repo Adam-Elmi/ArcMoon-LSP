@@ -14,7 +14,7 @@ let client;
 
 beforeAll(async () => {
 	dir = await mkdtemp(join(tmpdir(), "arcmoon-lsp-"));
-	await writeFile(join(dir, "arcmoon.config.js"), `export default { bundle: ["canvas-confetti"] };`);
+	await writeFile(join(dir, "arcmoon.config.js"), `export default { bundle: ["canvas-confetti"], packages: { dayjs: "https://esm.sh/dayjs@1" } };`);
 });
 
 afterAll(async () => {
@@ -81,7 +81,7 @@ describe("runtime rules", () => {
 		expect(await check(`runtime \${\n  import fs from "node:fs";\n  import path from "path";\n  import confetti from "canvas-confetti";\n  import other from "left-pad";\n  import x from "./x.js";\n  import { signal } from "arcmoon/reactive";\n}\$`)).toEqual([
 			[1, `runtime import "node:fs" is a Node.js module, which doesn't exist in the browser`, "1:17-26"],
 			[1, `runtime import "path" is a Node.js module, which doesn't exist in the browser`, "2:19-25"],
-			[1, `runtime import "left-pad" is not listed in bundle (arcmoon.config.js)`, "4:20-30"]
+			[1, `runtime import "left-pad" is not listed in bundle (arcmoon.config.js). Add it to bundle to bundle it from node_modules, or to packages to load it from a URL`, "4:20-30"]
 		]);
 	});
 
@@ -149,3 +149,58 @@ describe("runtime rules", () => {
 		expect(await check(`\${ export const title = "x"; const local = 1; }\$\nruntime \${ console.log(title); }\$\n[p = title: runtime \${ title }\$]\${ local }\$[end]`)).toEqual([]);
 	});
 });
+
+describe("live [for-each] (ArcMoon 1.1)", () => {
+	const HEAD = `runtime \${ import { signal } from "arcmoon/reactive"; const todos = signal([]); }\$\n`;
+
+	it("its names are fine in runtime code inside it", async () => {
+		expect(await check(`${HEAD}[ul][for-each = runtime \${ todos() }\$, as: "todo", key: "id"][li = class: runtime \${ todo.done ? "x" : "" }\$]runtime \${ i + 1 }\$. runtime \${ todo.title }\$[end][end][end]`)).toEqual([]);
+	});
+
+	it("its names in ${ }$ are an error (unless that code declares its own)", async () => {
+		const line = `[for-each = runtime \${ todos() }\$, as: "todo"][p]\${ todo.title }\$[end][end]`;
+		const at = line.indexOf("todo.title");
+		expect(await check(`${HEAD}${line}`)).toEqual([[1, `"todo" only exists in the browser, inside a live [for-each]: use runtime \${ todo }$, not \${ todo }$`, `1:${at}-${at + 4}`]]);
+		expect(await check(`${HEAD}[for-each = runtime \${ todos() }\$, as: "todo"][p]\${ const todo = "x"; todo }\$[end][end]`)).toEqual([]);
+	});
+
+	it("still marks a build-time loop's names in runtime code inside a live one", async () => {
+		const result = await check(`${HEAD}[for-each = runtime \${ todos() }\$, as: "todo"][for-each = \${ [1] }\$, as: "n"][p]runtime \${ n }\$[end][end][end]`);
+		expect(result.map((d) => d[1])).toEqual([`runtime code uses "n", a [for-each] name that only exists at build time. To use it in the browser, write it into the markup (for example data-n: \${ n }$) and read it there.`]);
+	});
+
+	it("marks what isn't supported inside it, like the compiler", async () => {
+		await writeFile(join(dir, "Tag.arcm"), "[span]tag[end]\n");
+		const live = (body) => check(`[import = Tag: "./Tag.arcm" !]\n${HEAD}[for-each = runtime \${ todos() }\$, as: "x"]${body}[end]`);
+		const messages = async (body) => (await live(body)).map((d) => d[1]).filter((m) => m.includes("live [for-each]"));
+		expect(await messages(`[Tag !]`)).toEqual(["[Tag] inside a live [for-each]: components aren't supported there yet. Write its markup in the loop"]);
+		expect(await messages(`[slot!]`)).toEqual(["[slot] inside a live [for-each] isn't supported"]);
+		expect(await messages(`[for-each = runtime \${ todos() }\$, as: "y"][p]a[end][end]`)).toEqual(["a live [for-each] inside another live [for-each] isn't supported yet"]);
+		expect(await messages(`[script = src: "./a.js" !]`)).toEqual(["[script] inside a live [for-each] isn't supported"]);
+		expect(await messages(`[p = arcm-ref: "row"]a[end]`)).toEqual(["arcm-ref on [p] inside a live [for-each] would be on every row; use arcm-shared-ref and ArcMoon.refs()"]);
+		expect(await messages(`[p = arcm-shared-ref: "row"]a[end]`)).toEqual([]);
+	});
+
+	it("marks an empty key:", async () => {
+		expect((await check(`${HEAD}[for-each = runtime \${ todos() }\$, as: "x", key: ""][p]a[end][end]`)).map((d) => d[1])).toEqual(['[for-each] key: must name a property of each item, like key: "id"']);
+	});
+});
+
+describe("await (ArcMoon 1.1)", () => {
+	it("is fine at the top level of a runtime block", async () => {
+		expect(await check(`runtime \${ const data = await Promise.resolve(1); }\$\n[p]runtime \${ data }\$[end]`)).toEqual([]);
+	});
+
+	it("is an error in a live value", async () => {
+		const text = `runtime \${ const p = Promise.resolve(1); }\$\n[p]runtime \${ await p }\$[end]`;
+		const at = text.split("\n")[1].indexOf("await");
+		expect(await check(text)).toEqual([[1, "await can't be used in a live value (runtime ${ }$ in markup): live values update at once. Await in a runtime ${ }$ block at the top level of the file, and put the result in a signal", `1:${at}-${at + 5}`]]);
+	});
+});
+
+describe("runtime imports from a URL, and packages (ArcMoon 1.1)", () => {
+	it("accepts a URL import and names listed in packages (and their subpaths)", async () => {
+		expect(await check(`runtime \${\n  import confetti from "https://esm.sh/canvas-confetti@1";\n  import dayjs from "dayjs";\n  import utc from "dayjs/plugin/utc";\n}\$`)).toEqual([]);
+	});
+});
+

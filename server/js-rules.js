@@ -15,25 +15,64 @@ const SOURCE = "arcmoon";
 // ###################
 // Every code node, with what it is: build or runtime; a block, a prop value, or a live value
 // ###################
+// loop: the names of the live [for-each] loops around the code (as, i), or null
+// ###################
 const collect = (ast) => {
 	const out = [];
-	const visit = (nodes, top) => {
+	const visit = (nodes, top, loop) => {
 		for (const node of nodes ?? []) {
-			if (node.type === N.STATIC_LOGIC) out.push({ node, kind: "build", place: "block" });
-			if (node.type === N.RUNTIME_LOGIC) out.push({ node, kind: "runtime", place: top ? "block" : "live", where: "in markup" });
+			if (node.type === N.STATIC_LOGIC) out.push({ node, kind: "build", place: "block", loop });
+			if (node.type === N.RUNTIME_LOGIC) out.push({ node, kind: "runtime", place: top ? "block" : "live", where: "in markup", loop });
 			for (const [key, value] of Object.entries(node.props ?? {})) {
-				if (value?.type === N.STATIC_LOGIC) out.push({ node: value, kind: "build", place: "prop" });
-				if (value?.type === N.RUNTIME_LOGIC) out.push({ node: value, kind: "runtime", place: "live", where: `for "${key}" on [${node.id}]` });
+				if (value?.type === N.STATIC_LOGIC) out.push({ node: value, kind: "build", place: "prop", loop });
+				if (value?.type === N.RUNTIME_LOGIC) out.push({ node: value, kind: "runtime", place: "live", where: `for "${key}" on [${node.id}]`, loop });
 			}
 			if (node.type === N.FOR_EACH && node.source) {
 				const s = node.source;
-				out.push({ node: s, kind: s.type === N.RUNTIME_LOGIC ? "runtime" : "build", place: s.type === N.RUNTIME_LOGIC ? "live" : "prop", where: "for [for-each]" });
+				out.push({ node: s, kind: s.type === N.RUNTIME_LOGIC ? "runtime" : "build", place: s.type === N.RUNTIME_LOGIC ? "live" : "prop", where: "for [for-each]", loop });
 			}
-			if (node.body) visit(node.body, false);
+			// ###################
+			// A live [for-each]'s names (as, i) belong to its body, and only in the browser
+			// ###################
+			const live = node.type === N.FOR_EACH && node.source?.type === N.RUNTIME_LOGIC;
+			if (node.body) visit(node.body, false, live ? new Set([...(loop ?? []), node.as, "i"]) : loop);
 		}
 	};
-	visit(ast, true);
+	visit(ast, true, null);
 	return out;
+};
+
+// ###################
+// Inside a live [for-each], as in the compiler: no components, nested live loops, [slot],
+// arcm-ref (it would be on every row), [script]; and key: must name a property
+// ###################
+const liveLoopErrors = (ast, components, errors) => {
+	const name = (node) => ({ line: node.range.start.line, character: node.range.start.character + 1 });
+	const inside = (nodes) => {
+		for (const node of nodes ?? []) {
+			if (node.type === N.BLOCK && components.has(node.id)) {
+				errors.push({ position: name(node), message: `[${node.id}] inside a live [for-each]: components aren't supported there yet. Write its markup in the loop` });
+			} else if (node.type === N.SLOT) {
+				errors.push({ position: name(node), message: "[slot] inside a live [for-each] isn't supported" });
+			} else if (node.type === N.FOR_EACH && node.source?.type === N.RUNTIME_LOGIC) {
+				errors.push({ position: name(node), message: "a live [for-each] inside another live [for-each] isn't supported yet" });
+			} else if (node.type === N.BLOCK && node.id.toLowerCase() === "script") {
+				errors.push({ position: name(node), message: "[script] inside a live [for-each] isn't supported" });
+			} else if (node.type === N.BLOCK && node.directives?.ref !== undefined) {
+				errors.push({ position: name(node), message: `arcm-ref on [${node.id}] inside a live [for-each] would be on every row; use arcm-shared-ref and ArcMoon.refs()` });
+			}
+			inside(node.body);
+		}
+	};
+	const find = (nodes) => {
+		for (const node of nodes ?? []) {
+			if (node.type === N.FOR_EACH && node.source?.type === N.RUNTIME_LOGIC) {
+				if (node.key !== null && !node.key) errors.push({ position: name(node), message: '[for-each] key: must name a property of each item, like key: "id"' });
+				inside(node.body);
+			} else find(node.body);
+		}
+	};
+	find(ast);
 };
 
 // ###################
@@ -127,6 +166,7 @@ export function jsDiagnostics(model) {
 	const staticNames = new Set();
 	const exportNames = new Set();
 	const bundle = new Set(model.config?.bundle ?? []);
+	const packages = model.config?.packages ?? {};
 	const runtime = [];
 
 	for (const entry of collect(model.ast)) {
@@ -137,6 +177,16 @@ export function jsDiagnostics(model) {
 		const statements = wrapped ? [] : tree.body;
 
 		if (kind === "build") {
+			// ###################
+			// A live [for-each]'s names don't exist at build time (the code's own names may hide them)
+			// ###################
+			if (entry.loop) {
+				const own = topDeclared(tree);
+				for (const [name, id] of freeNames(tree)) {
+					if (!entry.loop.has(name) || own.has(name)) continue;
+					errors.push({ position: at(node, id.loc.start, wrapped), message: `"${name}" only exists in the browser, inside a live [for-each]: use runtime \${ ${name} }$, not \${ ${name} }$` });
+				}
+			}
 			// ###################
 			// Build rules: return last; no import / export in prop values; named exports only
 			// ###################
@@ -166,6 +216,17 @@ export function jsDiagnostics(model) {
 		}
 
 		// ###################
+		// await in a live value: an error, as in the compiler (blocks may await at their top level)
+		// ###################
+		if (place === "live") {
+			let waits = null;
+			walk(tree, (n) => {
+				if (!waits && (n.type === "AwaitExpression" || (n.type === "ForOfStatement" && n.await))) waits = n;
+			}, null, true);
+			if (waits) errors.push({ position: at(node, waits.loc.start, wrapped), message: `await can't be used in a live value (runtime \${ }$ ${entry.where}): live values update at once. Await in a runtime \${ }$ block at the top level of the file, and put the result in a signal` });
+		}
+
+		// ###################
 		// Runtime rules: no export; imports must be browser code listed in bundle
 		// ###################
 		for (const s of statements) {
@@ -173,15 +234,16 @@ export function jsDiagnostics(model) {
 			if (s.type !== "ImportDeclaration") continue;
 			const spec = s.source.value;
 			const where = at(node, s.source.loc.start);
-			if (/^[./]/.test(spec) || spec === "arcmoon/reactive") continue;
+			// a URL import (ArcMoon 1.1) is loaded by the browser
+			if (/^[./]/.test(spec) || /^https?:\/\//.test(spec) || spec === "arcmoon/reactive") continue;
 			const pkg = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
 			if (spec.startsWith("node:") || BUILTINS.has(pkg)) {
 				errors.push({ position: where, message: `runtime import "${spec}" is a Node.js module, which doesn't exist in the browser` });
-			} else if (!bundle.has(pkg)) {
-				errors.push({ position: where, message: `runtime import "${pkg}" is not listed in bundle (arcmoon.config.js)` });
+			} else if (!bundle.has(pkg) && !(spec in packages) && !(pkg in packages)) {
+				errors.push({ position: where, message: `runtime import "${pkg}" is not listed in bundle (arcmoon.config.js). Add it to bundle to bundle it from node_modules, or to packages to load it from a URL` });
 			}
 		}
-		runtime.push({ node, tree, wrapped, place });
+		runtime.push({ node, tree, wrapped, place, loop: entry.loop });
 	}
 
 	// ###################
@@ -194,12 +256,13 @@ export function jsDiagnostics(model) {
 	const declared = new Set();
 	for (const r of runtime) if (r.place === "block") topDeclared(r.tree, declared);
 	// ###################
-	// [for-each] names (and i) only exist while the page is built
+	// A build-time [for-each]'s names (and i) only exist while the page is built
+	// (a live one's names exist in the browser: skipped below)
 	// ###################
 	const loopNames = new Set();
 	const loops = (nodes) => {
 		for (const node of nodes ?? []) {
-			if (node.type === N.FOR_EACH) loopNames.add(node.as).add("i");
+			if (node.type === N.FOR_EACH && node.source?.type !== N.RUNTIME_LOGIC) loopNames.add(node.as).add("i");
 			if (node.body) loops(node.body);
 		}
 	};
@@ -217,7 +280,7 @@ export function jsDiagnostics(model) {
 	const reported = new Set();
 	for (const r of runtime) {
 		for (const [name, id] of freeNames(r.tree)) {
-			if (declared.has(name) || reported.has(name)) continue;
+			if (r.loop?.has(name) || declared.has(name) || reported.has(name)) continue;
 			if (!staticNames.has(name) && loopNames.has(name)) {
 				reported.add(name);
 				errors.push({
@@ -239,6 +302,8 @@ export function jsDiagnostics(model) {
 			}
 		}
 	}
+
+	liveLoopErrors(model.ast, new Set((model.imports ?? []).map((imp) => imp.name)), errors);
 
 	const toDiagnostic = (severity) => ({ position, message }) => ({ severity, range: markRange(model.text, position), message, source: SOURCE });
 	return [...errors.map(toDiagnostic(DiagnosticSeverity.Error)), ...warnings.map(toDiagnostic(DiagnosticSeverity.Warning))];

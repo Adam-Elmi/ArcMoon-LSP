@@ -159,17 +159,20 @@ export function directiveValueItems(ctx) {
 }
 
 // ###################
-// for-each takes as: (and key: later)
+// for-each takes as:, and key: when it is live (its list is runtime code)
 // ###################
 export function forEachItems(ctx, snippets) {
-	if (ctx.used.has("as")) return [];
-	return [{
-		label: "as",
+	const item = (label, doc) => ({
+		label,
 		kind: CompletionItemKind.Property,
-		documentation: md("The name of each item inside the body. Defaults to `value`."),
+		documentation: md(doc),
 		insertTextFormat: snippets ? InsertTextFormat.Snippet : InsertTextFormat.PlainText,
-		textEdit: { range: ctx.range, newText: snippets ? 'as: "$1"' : 'as: ""' }
-	}];
+		textEdit: { range: ctx.range, newText: snippets ? `${label}: "$1"` : `${label}: ""` }
+	});
+	const items = [];
+	if (!ctx.used.has("as")) items.push(item("as", "The name of each item inside the body. Defaults to `value`."));
+	if (ctx.live && !ctx.used.has("key")) items.push(item("key", "The property that tells items apart, like `key: \"id\"`. Rows stay with their items when the list changes."));
+	return items;
 }
 
 // ###################

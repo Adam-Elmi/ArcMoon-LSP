@@ -107,11 +107,13 @@ export function cursorContext(text, position, file = "anonymous.arcm") {
 		if (last === header.nameToken && endsHere) {
 			return { kind: "tag", partial: last.value, range: at(offsetAt(text, last.range.start)), parents, closing };
 		}
+		// live: the header has runtime code (a live [for-each] takes key:)
+		const live = header.tokens.some((t) => t.type === T.RUNTIME_KEYWORD);
 		if (last.type === T.EQUAL || last.type === T.COMMA) {
-			return { kind: "key", tag, used: header.keys, partial: "", range: at(offset), parents };
+			return { kind: "key", tag, used: header.keys, partial: "", range: at(offset), parents, live };
 		}
 		if ((last.type === T.WORD || last.type === T.KEY || last.type === T.BOOLEAN || last.type === T.NUMBER) && endsHere && (before?.type === T.EQUAL || before?.type === T.COMMA)) {
-			return { kind: "key", tag, used: header.keys, partial: last.value, range: at(offsetAt(text, last.range.start)), parents };
+			return { kind: "key", tag, used: header.keys, partial: last.value, range: at(offsetAt(text, last.range.start)), parents, live };
 		}
 		if (last.type === T.COLON && before?.type === T.KEY) {
 			return { kind: "value", tag, key: before.value, quoted: false, partial: "", range: at(offset), parents };

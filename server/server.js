@@ -5,6 +5,7 @@
 import { TextDocuments, TextDocumentSyncKind, CodeActionKind } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
 import { createWorkspace, filePath } from "./model.js";
 import { diagnose } from "./diagnostics.js";
 import { legend, markupTokens, encode, modifierBit } from "./highlight.js";
@@ -20,8 +21,9 @@ import { navigationDefinition, navigationHover } from "./navigation.js";
 import { quickFixes } from "./fixes.js";
 import { matchingHighlights, foldingRanges, outline } from "./structure.js";
 import { formatDocument } from "./format.js";
+import { prepareRename, rename, references } from "./rename.js";
 import { cssPropItems, cssPrefixItem, cssValueItems, cssPropHover, cssPropColors, cssPropColorPresentations } from "./css-props.js";
-import { builtInItems, componentItems, componentPropItems, directiveItems, directiveValueItems, forEachItems, importPathItems } from "./arcmoon.js";
+import { builtInItems, documentStartItems, componentItems, componentPropItems, directiveItems, directiveValueItems, forEachItems, importPathItems } from "./arcmoon.js";
 import pkg from "../package.json" with { type: "json" };
 
 export function startServer(connection, { warm = true } = {}) {
@@ -37,6 +39,8 @@ export function startServer(connection, { warm = true } = {}) {
 			return doc?.getText();
 		}
 	});
+
+	const openText = (file) => documents.all().find((d) => d.uri.startsWith("file:") && filePath(d.uri) === file)?.getText();
 
 	const update = (doc) => {
 		try {
@@ -61,7 +65,7 @@ export function startServer(connection, { warm = true } = {}) {
 				positionEncoding: "utf-16",
 				textDocumentSync: TextDocumentSyncKind.Incremental,
 				semanticTokensProvider: { legend, full: true },
-				completionProvider: { triggerCharacters: ["[", "=", ",", ":", "\"", " ", "-", "/", ".", "#", "(", "'", "`"], resolveProvider: true },
+				completionProvider: { triggerCharacters: ["!", "[", "=", ",", ":", "\"", " ", "-", "/", ".", "#", "(", "'", "`"], resolveProvider: true },
 				hoverProvider: true,
 				signatureHelpProvider: { triggerCharacters: ["(", ","], retriggerCharacters: [")"] },
 				definitionProvider: true,
@@ -69,6 +73,8 @@ export function startServer(connection, { warm = true } = {}) {
 				documentHighlightProvider: true,
 				foldingRangeProvider: true,
 				documentSymbolProvider: true,
+				renameProvider: { prepareProvider: true },
+				referencesProvider: true,
 				documentFormattingProvider: true,
 				colorProvider: true
 			},
@@ -104,6 +110,8 @@ export function startServer(connection, { warm = true } = {}) {
 	connection.onCompletion((params) => {
 		const doc = documents.get(params.textDocument.uri);
 		if (!doc) return null;
+		const start = documentStartItems(doc.getText(), params.position, snippets);
+		if (start) return { isIncomplete: false, items: start };
 		const model = modelOf(doc.uri);
 		// ###################
 		// Inside ${ }$ or runtime ${ }$: JavaScript
@@ -178,6 +186,20 @@ export function startServer(connection, { warm = true } = {}) {
 	connection.onDocumentFormatting(async (params) => {
 		const model = modelOf(params.textDocument.uri);
 		return model ? formatDocument(model, params.options) : [];
+	});
+
+	connection.onPrepareRename((params) => {
+		const model = modelOf(params.textDocument.uri);
+		return model ? prepareRename(model, params.position) : null;
+	});
+	connection.onRenameRequest((params) => {
+		const model = modelOf(params.textDocument.uri);
+		return model ? rename(model, params.position, params.newName) : null;
+	});
+	connection.onReferences((params) => {
+		const model = modelOf(params.textDocument.uri);
+		if (!model) return null;
+		return references(model, params.position, { includeDeclaration: params.context?.includeDeclaration, readText: (f) => openText(f) ?? readFileSync(f, "utf8") });
 	});
 
 	connection.onDocumentSymbol((params) => {

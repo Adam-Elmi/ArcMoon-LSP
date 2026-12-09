@@ -40,7 +40,8 @@ const colors = async (text) => {
 	return out;
 };
 
-const words = (list) => list.filter(([, type]) => type !== "operator");
+// brackets are checked on their own; the other tests look at the words
+const words = (list) => list.filter(([text, type]) => type !== "operator" && !(type === "keyword" && (text === "[" || text === "]")));
 
 describe("markup highlighting", () => {
 	it("advertises the legend", async () => {
@@ -50,11 +51,11 @@ describe("markup highlighting", () => {
 
 	it("colors tags, props, values and punctuation", async () => {
 		expect(await colors(`[a = href: "/x", width: 2, hidden: true]Go[end]`)).toEqual([
-			["[", "operator"], ["a", "type"], ["=", "operator"],
+			["[", "keyword"], ["a", "type"], ["=", "operator"],
 			["href", "property"], [":", "operator"], [`"/x"`, "string"], [",", "operator"],
 			["width", "property"], [":", "operator"], ["2", "number"], [",", "operator"],
-			["hidden", "property"], [":", "operator"], ["true", "keyword"], ["]", "operator"],
-			["[", "operator"], ["end", "keyword", "defaultLibrary"], ["]", "operator"]
+			["hidden", "property"], [":", "operator"], ["true", "keyword"], ["]", "keyword"],
+			["[", "keyword"], ["end", "keyword", "defaultLibrary"], ["]", "keyword"]
 		]);
 	});
 
@@ -127,7 +128,7 @@ describe("CSS highlighting in [style]", () => {
 });
 
 describe("JavaScript highlighting in ${ }$ and runtime ${ }$", () => {
-	const js = (list) => list.filter(([text, type]) => !["${", "}$"].includes(text) && !(type === "operator") && !["p", "end", "runtime", "h1", "class"].includes(text));
+	const js = (list) => list.filter(([text, type]) => !["${", "}$"].includes(text) && !(type === "operator") && !(type === "keyword" && (text === "[" || text === "]")) && !["p", "end", "runtime", "h1", "class"].includes(text));
 
 	it("colors names by what they are, and keywords, strings, numbers, comments", async () => {
 		const list = await colors(`\${\n  // note\n  const add = (a, b) => a + b;\n  export const title = \`Hi\`;\n}\$\n[p]\${ Math.max(add(1, 2), 3) }\$[end]`);

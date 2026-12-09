@@ -17,7 +17,7 @@ const MOD = Object.fromEntries(tokenModifiers.map((m, i) => [m, 1 << i]));
 export const modifierBit = (name) => MOD[name] ?? 0;
 
 const BUILT_IN = new Set([T.IMPORT, T.SLOT, T.FOR_EACH, T.END_KEYWORD]);
-const PUNCTUATION = new Set([T.OPEN_BRACKET, T.CLOSE_BRACKET, T.EQUAL, T.COLON, T.COMMA, T.EXCLAMATION_MARK]);
+const PUNCTUATION = new Set([T.EQUAL, T.COLON, T.COMMA, T.EXCLAMATION_MARK]);
 
 // ###################
 // Tokens for the text; after a lexer error, tokens for everything before it
@@ -73,6 +73,9 @@ const classify = (t, inImport, components) => {
 		case T.ESCAPE:
 			return ["regexp", 0];
 		case T.RUNTIME_KEYWORD:
+		// the [ and ] of a block header or [end] are ArcMoon syntax
+		case T.OPEN_BRACKET:
+		case T.CLOSE_BRACKET:
 			return ["keyword", 0];
 		case T.LOGIC_OPEN:
 		case T.LOGIC_CLOSE:

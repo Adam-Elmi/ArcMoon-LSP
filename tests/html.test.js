@@ -43,9 +43,9 @@ const hover = async (source) => {
 const labels = (items) => items.map((i) => i.label);
 
 describe("triggers", () => {
-	it("asks again after [ = , : \" space - and /", async () => {
+	it("asks again after ! [ = , : \" space - and /", async () => {
 		client = await createClient();
-		expect(client.init.capabilities.completionProvider.triggerCharacters).toEqual(["[", "=", ",", ":", "\"", " ", "-", "/", ".", "#", "(", "'", "`"]);
+		expect(client.init.capabilities.completionProvider.triggerCharacters).toEqual(["!", "[", "=", ",", ":", "\"", " ", "-", "/", ".", "#", "(", "'", "`"]);
 	});
 
 	it("keeps suggesting after a space and inside aria- / data- names", async () => {

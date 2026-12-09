@@ -27,6 +27,46 @@ const BUILT_INS = [
 	{ name: "doctype", snippet: "doctype!]", plain: "doctype!]", doc: "Writes `<!doctype html>`." }
 ];
 
+// ###################
+// "!" in an empty file offers a ready HTML page, like Emmet
+// ###################
+const PAGE = [
+	"[doctype !]",
+	'[html = lang: "${1:en}"]',
+	"  [head]",
+	'    [meta = charset: "UTF-8" !]',
+	'    [meta = name: "viewport", content: "width=device-width, initial-scale=1" !]',
+	"    [title]${2:Document}[end]",
+	"  [end]",
+	"  [body]",
+	"    $0",
+	"  [end]",
+	"[end]",
+	""
+];
+
+export function documentStartItems(text, position, snippets) {
+	if (text.trim() !== "!") return null;
+	const lines = text.split("\n");
+	const line = lines.findIndex((l) => l.trim() === "!");
+	const character = lines[line].indexOf("!");
+	if (position.line !== line || position.character !== character + 1) return null;
+	const plain = PAGE.join("\n").replace("${1:en}", "en").replace("${2:Document}", "Document").replace("    $0\n", "    \n");
+	return [
+		{
+			label: "!",
+			kind: CompletionItemKind.Snippet,
+			detail: "HTML document",
+			documentation: md("A page start: `[doctype !]`, `[html]`, `[head]` with `[meta]` and `[title]`, and `[body]`."),
+			filterText: "!",
+			sortText: "!",
+			preselect: true,
+			insertTextFormat: snippets ? InsertTextFormat.Snippet : InsertTextFormat.PlainText,
+			textEdit: { range: { start: { line, character }, end: { line, character: character + 1 } }, newText: snippets ? PAGE.join("\n") : plain }
+		}
+	];
+}
+
 export function builtInItems(ctx, snippets) {
 	return BUILT_INS.map((b) => ({
 		label: b.name,

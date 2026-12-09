@@ -4,7 +4,7 @@ Errors, colors, completions and more for `.arcm` files, from `arcmoon-lsp`.
 
 ## Requirements
 
-- **Node.js 20.10 or newer**, to run the server.
+- **Node.js 22.12 or newer**, to run the server.
 - **Rust, installed with [rustup](https://rustup.rs)**. Zed needs it to build this extension when you install it.
 
 ## Install

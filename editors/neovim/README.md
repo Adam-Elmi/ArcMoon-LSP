@@ -4,7 +4,7 @@ Errors, colors, completions and more for `.arcm` files, from `arcmoon-lsp`.
 
 ## Requirements
 
-- **Node.js 20.10 or newer**, to run the server.
+- **Node.js 22.12 or newer**, to run the server.
 - **Neovim 0.11 or newer** works as it is. Older Neovim needs [nvim-lspconfig](https://github.com/neovim/nvim-lspconfig).
 
 ## Install
